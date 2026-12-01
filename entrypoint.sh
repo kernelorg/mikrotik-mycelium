@@ -57,12 +57,19 @@ else
     log "warning: cannot read the node address from 'mycelium inspect'"
 fi
 
+# Optional /var/lib/mycelium/mycelium.toml with any mycelium settings (same keys
+# as upstream config_example.toml). Values given through the environment below
+# take precedence over the file.
+if [ -f "$DATA/mycelium.toml" ]; then
+    log "config file $DATA/mycelium.toml"
+    set -- --config-file "$DATA/mycelium.toml" "$@"
+fi
+
 # logfmt: plain text without ANSI colours, readable in the RouterOS log.
-set --  --key-file "$KEY" \
+set --  "$@" --key-file "$KEY" \
         --log-format "${MYCELIUM_LOG_FORMAT:-logfmt}" \
         --tun-name "${MYCELIUM_TUN_NAME:-mycelium}" \
-        --tcp-listen-port "${MYCELIUM_TCP_PORT:-9651}" \
-        "$@"
+        --tcp-listen-port "${MYCELIUM_TCP_PORT:-9651}"
 
 case "${MYCELIUM_QUIC_PORT:-9651}" in
     0|"") set -- "$@" --disable-quic ;;
@@ -77,7 +84,7 @@ if [ -n "$(echo "$peers" | tr -d ' ')" ]; then
     # shellcheck disable=SC2086 # word splitting is intended
     set -- "$@" --peers $peers
     log "peers: $peers"
-else
+elif [ ! -f "$DATA/mycelium.toml" ]; then
     log "warning: MYCELIUM_PEERS is empty, the node will not connect anywhere"
 fi
 

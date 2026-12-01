@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Mycelium upstream
+    url: https://github.com/threefoldtech/mycelium/issues
+    about: Problems in Mycelium itself, not in the container image

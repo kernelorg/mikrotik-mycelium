@@ -1,79 +1,109 @@
 # mikrotik-mycelium
 
-[Mycelium](https://github.com/threefoldtech/mycelium) в контейнере для MikroTik.
-Это IPv6-оверлей от ThreeFold, похожий на Yggdrasil: у каждого узла есть адрес из
-`400::/7` и своя подсеть `/64`, весь трафик между узлами шифруется. Работает на
-RouterOS 7 с пакетом `container`, на arm64, arm и x86 (CHR).
+**English** | [Русский](README.ru.md) | [Українська](README.uk.md) | [Polski](README.pl.md)
+
+[Mycelium](https://github.com/threefoldtech/mycelium) IPv6 overlay node for MikroTik
+RouterOS 7 containers. Architectures: arm64, arm (v7), x86 (amd64).
 
 ```
 ghcr.io/kernelorg/mikrotik-mycelium:latest
 ```
 
-Версия образа совпадает с версией Mycelium. Новые релизы upstream собираются
-автоматически. Upstream выпускает бинарники только для arm64 и x86_64, здесь
-Mycelium собирается из исходников, поэтому есть и arm.
+Image versions follow Mycelium releases; new releases are built automatically.
 
-## Быстрый старт через /app
+## Install from the app store (RouterOS 7.22+)
 
 ```
 /app/settings set app-store-urls="https://raw.githubusercontent.com/kernelorg/mikrotik-apps/main/apps.yaml"
 ```
 
-Найдите `mycelium` в списке приложений и запустите. Публичные узлы ThreeFold в
-Европе уже прописаны в `MYCELIUM_PEERS`. Полный список есть в
-[README Mycelium](https://github.com/threefoldtech/mycelium#hosted-public-nodes-v06x).
-
-Проверить, что узел подключился:
+Install `mycelium`. Public ThreeFold nodes are preset in `MYCELIUM_PEERS`; to change them:
 
 ```
-/container/shell app-mycelium cmd="mycelium peers list"
-/container/shell app-mycelium cmd="mycelium inspect --json"
+/app/set mycelium environment="mycelium:MYCELIUM_PEERS=tcp://65.109.18.113:9651 quic://65.21.231.58:9651"
 ```
 
-## Настройки
-
-| Переменная | По умолчанию | |
-|------------|--------------|-|
-| `MYCELIUM_PEERS` | пусто | пиры, например `tcp://188.40.132.242:9651 quic://185.69.166.8:9651`, через пробел или `;` (не через запятую) |
-| `MYCELIUM_TCP_PORT` | `9651` | порт для входящих TCP-пиров |
-| `MYCELIUM_QUIC_PORT` | `9651` | порт для входящих QUIC-пиров, `0` выключает QUIC |
-| `MYCELIUM_PEER_DISCOVERY` | `0` | поиск соседей в локальной сети; на мосту контейнеров соседей нет |
-| `MYCELIUM_IPV6_FORWARDING` | `1` | маршрутизация подсети узла в LAN за роутером, см. ниже |
-| `MYCELIUM_TUN_NAME` | `mycelium` | имя TUN-интерфейса |
-| `MYCELIUM_DEBUG` | `0` | подробные логи |
-| `MYCELIUM_ARGS` | пусто | дополнительные аргументы `mycelium` |
-
-Том `/var/lib/mycelium` обязателен: там лежит ключ узла `priv_key.bin`, от него
-зависит адрес.
-
-## Доступ к Mycelium с роутера и из локальной сети
-
-Схема та же, что для [mikrotik-yggdrasil](https://github.com/kernelorg/mikrotik-yggdrasil#доступ-к-yggdrasil-с-роутера-и-из-локальной-сети),
-только сеть `400::/7` вместо `200::/7`. Адрес и подсеть узла видны в логе контейнера при старте.
+## Manual install
 
 ```
-/interface/veth/set veth-app-mycelium address=<IPv4 контейнера>/24,fd19::2/64 gateway6=fd19::1
-/ipv6/address/add address=fd19::1/64 interface=internal advertise=no
+/interface/veth/add name=veth-myc address=172.17.0.5/24,fd19::2/64 gateway=172.17.0.1 gateway6=fd19::1
+/interface/bridge/add name=containers
+/ip/address/add address=172.17.0.1/24 interface=containers
+/ipv6/address/add address=fd19::1/64 interface=containers advertise=no
+/interface/bridge/port/add bridge=containers interface=veth-myc
+/ip/firewall/nat/add chain=srcnat action=masquerade src-address=172.17.0.0/24
+
+/container/mounts/add list=MYC src=disk1/mycelium dst=/var/lib/mycelium
+/container/envs/add list=MYC key=MYCELIUM_PEERS value="tcp://65.109.18.113:9651 quic://65.21.231.58:9651"
+/container/config/set registry-url=https://ghcr.io tmpdir=disk1/tmp
+/container/add remote-image=kernelorg/mikrotik-mycelium:latest interface=veth-myc \
+    root-dir=disk1/images/mycelium mountlists=MYC envlists=MYC name=mycelium \
+    logging=yes start-on-boot=yes
+/container/start mycelium
+```
+
+Without registry access, download `mikrotik-mycelium-<version>-<arch>.tar` from
+[Releases](https://github.com/kernelorg/mikrotik-mycelium/releases) and use
+`file=` instead of `remote-image=`.
+
+```
+/container/shell mycelium cmd="mycelium peers list"
+/container/shell mycelium cmd="mycelium inspect --json"
+```
+
+The node address (`4xx:…`) and subnet (`4xx:…::/64`) are printed in the log at start.
+
+## Access from the router and the LAN
+
+Route `400::/7` to the container (with `/app` the interface is `veth-app-mycelium`
+on bridge `internal`; set the IPv6 address on it the same way):
+
+```
 /ipv6/route/add dst-address=400::/7 gateway=fd19::2
 ```
 
-Подсеть узла `/64` можно раздать в отдельный VLAN, как это сделано для Yggdrasil.
-Контейнер сам направляет обратный трафик этой подсети к роутеру через свой IPv6-шлюз,
-иначе ответы уходили бы обратно в TUN. В логе это видно как
-`entrypoint: route <подсеть>/64 via fd19::1`.
+Hand the node subnet to a separate IPv6-only VLAN (VLAN 8 here, replace
+`<subnet>` with the node subnet without `/64`):
 
-Mycelium, как и Yggdrasil, не работает как firewall: любой узел сети может
-достучаться до ваших адресов. Входящие соединения из `400::/7` закрывайте в
+```
+/interface/vlan/add interface=bridge name=vlan8-myc vlan-id=8
+/ipv6/address/add address=<subnet>1/64 interface=vlan8-myc advertise=yes
+/ipv6/nd/add interface=vlan8-myc
+/ipv6/firewall/filter/add chain=forward in-interface=vlan8-myc dst-address=400::/7 action=accept \
+    place-before=[find comment="defconf: drop everything else not coming from LAN"]
+/ipv6/firewall/filter/add chain=forward in-interface=vlan8-myc action=reject reject-with=icmp-no-route \
+    place-before=[find comment="defconf: drop everything else not coming from LAN"]
+```
+
+The container routes the subnet's return traffic back to its IPv6 gateway
+(log: `entrypoint: route <subnet>/64 via fd19::1`). Mycelium is not a firewall:
+any node can reach your addresses, so keep inbound `400::/7` closed in
 `/ipv6/firewall/filter`.
 
-## Сборка
+Ping from the router: `/ping <4xx address> src-address=<subnet>1`.
 
-GitHub Actions раз в сутки проверяет релизы
-[threefoldtech/mycelium](https://github.com/threefoldtech/mycelium/releases) и собирает
-новые версии. Mycelium компилируется под каждую архитектуру через `cargo-zigbuild`
-в статический musl-бинарник, рабочий образ — `busybox:musl` с этим бинарником.
-К релизу прикладываются tar-архивы образа для `/container add file=` и сам бинарник.
+## Configuration
 
-## Лицензия
+| Variable | Default | |
+|----------|---------|-|
+| `MYCELIUM_PEERS` | — | peers, e.g. `tcp://65.109.18.113:9651 quic://65.21.231.58:9651`, separated by spaces or `;` (not commas) |
+| `MYCELIUM_TCP_PORT` | `9651` | inbound TCP peers |
+| `MYCELIUM_QUIC_PORT` | `9651` | inbound QUIC peers, `0` = QUIC off |
+| `MYCELIUM_PEER_DISCOVERY` | `0` | local multicast peer discovery |
+| `MYCELIUM_IPV6_FORWARDING` | `1` | IPv6 forwarding and the subnet return route |
+| `MYCELIUM_TUN_NAME` | `mycelium` | TUN interface |
+| `MYCELIUM_DEBUG` | `0` | debug logging |
+| `MYCELIUM_ARGS` | — | extra `mycelium` arguments |
 
-Mycelium распространяется под Apache License 2.0.
+Any other setting goes into `/var/lib/mycelium/mycelium.toml` (keys as in upstream
+[config_example.toml](https://github.com/threefoldtech/mycelium/blob/main/config_example.toml));
+environment variables take precedence over the file.
+
+The volume `/var/lib/mycelium` keeps the node key `priv_key.bin`, which defines
+the address.
+
+Public nodes: [list in the Mycelium README](https://github.com/threefoldtech/mycelium#hosted-public-nodes-v06x).
+
+## License
+
+Container files: [MIT](LICENSE). Mycelium is distributed under Apache License 2.0.
